@@ -5,6 +5,7 @@ import ipaddress
 from urllib.parse import urlparse
 import requests
 import base64
+import json
 
 def load_api_keys() -> dict[str, str]:
     """Load API keys from env variables / .env file and validate their presence """
@@ -89,7 +90,7 @@ def detect_ioc_type(ioc: str) -> str:
         pass
 
     parsed =urlparse(cleaned)
-    if parsed.scheme in{"htttp", "https"} and parsed.netloc:
+    if parsed.scheme in{"http", "https"} and parsed.netloc:
         return "url"
 
     return "unknown"
@@ -103,14 +104,14 @@ def check_abuseipdb(ip: str, api_key: str) -> dict:
     }
     params = {
         "ipAddress": ip,
-        "maxAgeinDays": 90,
+        "maxAgeInDays": 90,
     }
     try:
         response = requests.get(url, headers=headers, params=params, timeout=10)
         response.raise_for_status()
         payload = response.json()
         data = payload.get("data",{})
-    except request.Timeout:
+    except requests.Timeout:
         return {"error": "Request timed out"}
     except requests.HTTPError as exc:
         status_code = exc.response.status_code if exc.response is not None else "Unknown"
@@ -221,6 +222,23 @@ def print_results_table(results:list[dict]) -> None:
         print(fmt_row(r))
     print(separator)
 
+def save_results(results: list[dict], output_path: Path) -> None:
+    """Saves IOC scan results to a file (.json or plain-text report)."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if output_path.suffix.lower() == ".json":
+        content = json.dumps(results, indent=2, ensure_ascii=False)
+    else:
+        lines = [
+            f"{row.get('ioc')} | {row.get('type')} | {row.get('source')} |"
+            f"{row.get('score_or_status')} | {row.get('country')} |"
+            f"{row.get('isp')} | {row.get('reports')}"
+            for row in results
+        ]
+        content = "\n".join(lines) + ("\n" if lines else "")
+
+    output_path.write_text(content, encoding="utf-8")
+
 if __name__ == "__main__":
     args = parse_arguments()
     print("[1/4] Parsed arguments:", args)
@@ -323,6 +341,11 @@ if __name__ == "__main__":
 
     print("[4/4] Final summary table:")
     print_results_table(results)
+
+    if args.output:
+            output_path = Path(args.output)
+            save_results(results, output_path)
+            print(f"[Saved] Results written to: {output_path}")
 
     
     
